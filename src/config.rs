@@ -1,0 +1,12 @@
+pub const MAX_PLAYERS: usize = 32;
+pub const MIN_SIDES: usize = 4;
+pub const ARENA_RADIUS: f64 = 1.0;
+pub const BALL_RADIUS: f64 = 0.028;
+pub const PADDLE_HALF_WIDTH: f64 = 0.09;
+pub const PADDLE_THICKNESS: f64 = 0.04;
+pub const BALL_SPEED: f64 = 0.018;
+pub const PADDLE_SPEED: f64 = 0.006;
+pub const RESTITUTION: f64 = 0.92;
+pub const TICK_MS: u64 = 16;
+pub const NETWORK_EVERY: u64 = 2;
+pub const RECONNECT_TTL_SECS: u64 = 30;
