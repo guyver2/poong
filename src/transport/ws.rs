@@ -74,6 +74,7 @@ pub struct PlayerSnapshot {
 
 #[derive(Serialize, Clone)]
 pub struct BallSnapshot {
+    pub id: Uuid,
     pub owner_id: Uuid,
     pub x: f64,
     pub y: f64,
@@ -111,6 +112,7 @@ pub fn build_snapshot(world: &GameWorld, self_id: Uuid) -> Option<GameSnapshot> 
             .iter()
             .filter(|b| world.players.iter().any(|p| p.id == b.owner_id && p.connected))
             .map(|b| BallSnapshot {
+                id: b.id,
                 owner_id: b.owner_id,
                 x: b.x,
                 y: b.y,

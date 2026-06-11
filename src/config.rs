@@ -4,6 +4,8 @@ pub const ARENA_RADIUS: f64 = 1.0;
 pub const BALL_RADIUS: f64 = 0.014;
 pub const PADDLE_HALF_FRAC: f64 = 0.125;
 pub const PADDLE_THICKNESS_FRAC: f64 = 0.03;
+/// Extra bounce angle (radians) at the paddle lip; 0 at center, full value at ±lip.
+pub const PADDLE_MAX_DEFLECT: f64 = 0.9;
 pub const BALL_SPEED: f64 = 0.009;
 pub const PADDLE_SPEED: f64 = 0.013;
 pub const TICK_MS: u64 = 16;

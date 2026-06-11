@@ -420,7 +420,7 @@
       let bx = ball.x;
       let by = ball.y;
       if (prevState && prevState.tick !== lastState.tick) {
-        const pb = (prevState.balls || []).find((b) => sameId(b.owner_id, ball.owner_id));
+        const pb = (prevState.balls || []).find((b) => sameId(b.id, ball.id));
         if (pb) {
           bx = lerp(pb.x, ball.x, alpha);
           by = lerp(pb.y, ball.y, alpha);

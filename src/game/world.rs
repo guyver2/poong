@@ -141,19 +141,22 @@ impl GameWorld {
 
     pub fn tick(&mut self) -> PhysicsResult {
         self.tick += 1;
+        for player in self.players.iter_mut() {
+            player.prev_paddle_t = player.paddle_t;
+        }
         tick_players(&mut self.players, &self.polygon);
         let active = self.active_edges();
         let result = tick_balls(&mut self.balls, &self.players, &self.polygon, active);
 
-        for (scorer_id, defender_id) in &result.goals {
-            if let Some(scorer) = self.players.iter_mut().find(|p| p.id == *scorer_id) {
+        for goal in &result.goals {
+            if let Some(scorer) = self.players.iter_mut().find(|p| p.id == goal.scorer_id) {
                 scorer.score += 1;
             }
-            if let Some(defender) = self.players.iter_mut().find(|p| p.id == *defender_id) {
+            if let Some(defender) = self.players.iter_mut().find(|p| p.id == goal.defender_id) {
                 defender.score -= 1;
             }
-            let scorer = self.players.iter().find(|p| p.id == *scorer_id).cloned();
-            let defender = self.players.iter().find(|p| p.id == *defender_id).cloned();
+            let scorer = self.players.iter().find(|p| p.id == goal.scorer_id).cloned();
+            let defender = self.players.iter().find(|p| p.id == goal.defender_id).cloned();
             if let (Some(s), Some(d)) = (scorer, defender) {
                 self.activity.push(ActivityEvent {
                     tick: self.tick,
@@ -168,13 +171,13 @@ impl GameWorld {
                     self.activity.remove(0);
                 }
             }
-            if let Some(ball) = self.balls.iter_mut().find(|b| b.owner_id == *scorer_id) {
-                if let Some(owner) = self.players.iter().find(|p| p.id == *scorer_id) {
-                    let fresh = spawn_ball(*scorer_id, &self.polygon, owner.edge, owner.paddle_t);
-                    ball.x = fresh.x;
-                    ball.y = fresh.y;
-                    ball.vx = fresh.vx;
-                    ball.vy = fresh.vy;
+            if let Some(ball) = self.balls.get_mut(goal.ball_index) {
+                if let Some(scorer) = self.players.iter().find(|p| p.id == goal.scorer_id) {
+                    let ball_id = ball.id;
+                    let fresh =
+                        spawn_ball(goal.scorer_id, &self.polygon, scorer.edge, scorer.paddle_t);
+                    *ball = fresh;
+                    ball.id = ball_id;
                 }
             }
         }
@@ -296,5 +299,187 @@ mod tests {
             world.players.iter().find(|p| p.id == b.id).expect("b").score,
             -1
         );
+    }
+
+    #[test]
+    fn ball_keeps_speed_after_inactive_wall_bounce_two_players() {
+        use crate::config::BALL_SPEED;
+
+        let mut world = GameWorld::new();
+        let _p0 = world.join(None).expect("p0");
+        let p1 = world.join(None).expect("p1");
+        let p1_edge = world.players.iter().find(|p| p.id == p1.id).expect("p1").edge;
+
+        let inactive_edge = if p1_edge < 2 { 2 } else { 3 };
+        let mid = world.polygon.point_on_edge(inactive_edge, 0.5);
+        let inward = world.polygon.edges[inactive_edge].inward;
+
+        let ball = &mut world.balls[0];
+        ball.x = mid.x + inward.x * 0.35;
+        ball.y = mid.y + inward.y * 0.35;
+        ball.vx = -inward.x * BALL_SPEED;
+        ball.vy = -inward.y * BALL_SPEED;
+
+        for tick in 0..120 {
+            world.tick();
+            let ball = &world.balls[0];
+            let speed = (ball.vx * ball.vx + ball.vy * ball.vy).sqrt();
+            if speed < BALL_SPEED * 0.5 {
+                panic!(
+                    "ball slowed to {speed} at tick {tick} pos=({}, {})",
+                    ball.x, ball.y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ball_into_second_player_paddle_zone_after_wall_rebound() {
+        use crate::config::BALL_SPEED;
+
+        let mut world = GameWorld::new();
+        let _p0 = world.join(None).expect("p0");
+        let p1 = world.join(None).expect("p1");
+        let p1_edge = world.players.iter().find(|p| p.id == p1.id).expect("p1").edge;
+
+        // Bounce off inactive edge toward p1's paddle edge
+        let inactive = if p1_edge == 1 { 3 } else { 2 };
+        let p1_mid = world.polygon.point_on_edge(p1_edge, 0.5);
+        let inactive_mid = world.polygon.point_on_edge(inactive, 0.5);
+
+        let ball = &mut world.balls[0];
+        ball.x = inactive_mid.x + world.polygon.edges[inactive].inward.x * 0.2;
+        ball.y = inactive_mid.y + world.polygon.edges[inactive].inward.y * 0.2;
+        // Aim roughly toward p1 paddle edge
+        let dx = p1_mid.x - ball.x;
+        let dy = p1_mid.y - ball.y;
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        ball.vx = dx / len * BALL_SPEED;
+        ball.vy = dy / len * BALL_SPEED;
+
+        let mut min_speed = BALL_SPEED;
+        let mut stuck_ticks = 0;
+        for tick in 0..200 {
+            world.tick();
+            let ball = &world.balls[0];
+            let speed = (ball.vx * ball.vx + ball.vy * ball.vy).sqrt();
+            min_speed = min_speed.min(speed);
+            if speed < BALL_SPEED * 0.15 {
+                stuck_ticks += 1;
+            }
+            if stuck_ticks > 30 {
+                panic!(
+                    "ball stuck near ({:.3},{:.3}) at tick {tick} speed {speed}",
+                    ball.x, ball.y
+                );
+            }
+        }
+        assert!(
+            min_speed > BALL_SPEED * 0.5,
+            "ball speed dropped to {min_speed}"
+        );
+    }
+
+    #[test]
+    fn balls_stay_inside_arena_over_many_ticks() {
+        use crate::config::BALL_SPEED;
+
+        let mut world = GameWorld::new();
+        for _ in 0..3 {
+            world.join(None).expect("join");
+        }
+
+        // Aim every ball in a different direction, including straight at walls.
+        let dirs: [(f64, f64); 3] = [(1.0, 0.3), (-0.7, 1.0), (0.2, -1.0)];
+        for (ball, (dx, dy)) in world.balls.iter_mut().zip(dirs.iter()) {
+            let len = (dx * dx + dy * dy).sqrt();
+            ball.vx = dx / len * BALL_SPEED;
+            ball.vy = dy / len * BALL_SPEED;
+        }
+
+        for tick in 0..2000 {
+            world.tick();
+            for ball in &world.balls {
+                let p = crate::game::polygon::Vec2::new(ball.x, ball.y);
+                assert!(
+                    world.polygon.contains(p),
+                    "ball escaped arena at tick {tick}: ({}, {})",
+                    ball.x,
+                    ball.y
+                );
+                let speed = (ball.vx * ball.vx + ball.vy * ball.vy).sqrt();
+                assert!(
+                    (speed - BALL_SPEED).abs() < 1e-6,
+                    "ball speed drifted to {speed} at tick {tick}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ball_started_outside_is_brought_back_in() {
+        use crate::config::BALL_SPEED;
+
+        let mut world = GameWorld::new();
+        world.join(None).expect("p0");
+        world.join(None).expect("p1");
+
+        // Force a ball well outside the arena, moving further out.
+        let edge = 2; // an inactive wall edge with two players
+        let inward = world.polygon.edges[edge].inward;
+        let mid = world.polygon.point_on_edge(edge, 0.5);
+        let outside = mid.add(inward.scale(-0.3));
+        world.balls[0].x = outside.x;
+        world.balls[0].y = outside.y;
+        world.balls[0].vx = -inward.x * BALL_SPEED;
+        world.balls[0].vy = -inward.y * BALL_SPEED;
+
+        // Within a few ticks the ball must be back inside and stay there.
+        for _ in 0..10 {
+            world.tick();
+        }
+        let p = crate::game::polygon::Vec2::new(world.balls[0].x, world.balls[0].y);
+        assert!(world.polygon.contains(p), "ball was not recovered into the arena");
+    }
+
+    #[test]
+    fn stolen_ball_scores_for_current_owner() {
+        let mut world = GameWorld::new();
+        let a = world.join(None).expect("join a");
+        let b = world.join(None).expect("join b");
+
+        let a_ball_idx = world
+            .balls
+            .iter()
+            .position(|ball| ball.owner_id == a.id)
+            .expect("a's ball");
+        world.balls[a_ball_idx].owner_id = b.id;
+
+        if let Some(defender) = world.players.iter_mut().find(|p| p.id == a.id) {
+            defender.paddle_t = 0.1;
+        }
+
+        let a_edge = world.players.iter().find(|p| p.id == a.id).expect("a").edge;
+        let mid = world.polygon.point_on_edge(a_edge, 0.5);
+        let inward = world.polygon.edges[a_edge].inward;
+        let prev = mid.add(inward.scale(0.05));
+        let curr = mid.add(inward.scale(-0.15));
+
+        world.balls[a_ball_idx].x = prev.x;
+        world.balls[a_ball_idx].y = prev.y;
+        world.balls[a_ball_idx].vx = curr.x - prev.x;
+        world.balls[a_ball_idx].vy = curr.y - prev.y;
+
+        world.tick();
+
+        assert_eq!(
+            world.players.iter().find(|p| p.id == b.id).expect("b").score,
+            1
+        );
+        assert_eq!(
+            world.players.iter().find(|p| p.id == a.id).expect("a").score,
+            -1
+        );
+        assert_eq!(world.balls[a_ball_idx].owner_id, b.id);
     }
 }

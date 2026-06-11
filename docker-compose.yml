@@ -1,0 +1,8 @@
+services:
+  poong:
+    build: .
+    ports:
+      - "${PORT:-8197}:8197"
+    environment:
+      RUST_LOG: ${RUST_LOG:-poong=info}
+    restart: unless-stopped
