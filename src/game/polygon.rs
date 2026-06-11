@@ -105,12 +105,15 @@ impl Polygon {
     }
 
     pub fn edge_length(&self, edge: usize) -> f64 {
-        let e = &self.edges[edge];
+        if self.sides == 0 {
+            return 0.0;
+        }
+        let e = &self.edges[edge % self.sides];
         e.a.sub(e.b).len()
     }
 
     pub fn point_on_edge(&self, edge: usize, t: f64) -> Vec2 {
-        let e = &self.edges[edge];
+        let e = &self.edges[edge % self.sides];
         Vec2::lerp(e.a, e.b, t.clamp(0.0, 1.0))
     }
 

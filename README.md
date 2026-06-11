@@ -1,4 +1,4 @@
-# ∞ng (poong)
+# p∞ng
 
 Multiplayer polygon Pong — one always-on arena where players sit on the edges of a regular N-gon (minimum 4 sides, up to 32 players). Each player has their own ball and scores by shooting it into another player's goal. Every client sees the arena from their own perspective with their paddle at the bottom.
 
@@ -15,7 +15,7 @@ Multiplayer polygon Pong — one always-on arena where players sit on the edges 
 cargo run
 ```
 
-Open http://localhost:3000 in one or more browser tabs. Use **← →** (or **A / D**) to move your paddle.
+Open http://localhost:8197 in one or more browser tabs. Use **← →** (or **A / D**) to move your paddle.
 
 ## Architecture
 

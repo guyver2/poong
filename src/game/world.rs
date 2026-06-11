@@ -1,4 +1,4 @@
-use crate::config::{MAX_PLAYERS, MIN_SIDES, RECONNECT_TTL_SECS};
+use crate::config::{ACTIVITY_LOG_MAX, MAX_PLAYERS, MIN_SIDES, RECONNECT_TTL_SECS};
 use crate::game::physics::{spawn_ball, tick_balls, tick_players, PhysicsResult};
 use crate::game::player::{Ball, Player};
 use crate::game::polygon::Polygon;
@@ -10,10 +10,13 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub struct ActivityEvent {
+    pub tick: u64,
     pub scorer_name: String,
     pub scorer_color: String,
     pub defender_name: String,
-    pub scorer_score: u32,
+    pub defender_color: String,
+    pub scorer_score: i32,
+    pub defender_score: i32,
 }
 
 pub struct GameWorld {
@@ -49,11 +52,19 @@ impl GameWorld {
 
     pub fn join(&mut self, reconnect_id: Option<Uuid>) -> Result<Player, JoinError> {
         if let Some(id) = reconnect_id {
-            if let Some(player) = self.players.iter_mut().find(|p| p.id == id) {
+            if let Some(player) = self.players.iter().find(|p| p.id == id) {
+                if player.connected {
+                    return Ok(player.clone());
+                }
                 if let Some(disconnected_at) = self.disconnected.remove(&id) {
                     if disconnected_at.elapsed() < Duration::from_secs(RECONNECT_TTL_SECS) {
-                        player.connected = true;
-                        return Ok(player.clone());
+                        if let Some(player) = self.players.iter_mut().find(|p| p.id == id) {
+                            player.connected = true;
+                        }
+                        self.reshape();
+                        if let Some(player) = self.players.iter().find(|p| p.id == id) {
+                            return Ok(player.clone());
+                        }
                     }
                 }
             }
@@ -69,11 +80,17 @@ impl GameWorld {
         self.next_color_index += 1;
         let color = player_color_hex(color_index);
         let name = random_name();
-        let edge = connected;
-        let player = Player::new(id, name, color, color_index, edge);
-        self.players.push(player.clone());
-        self.balls.push(spawn_ball(id, &self.polygon, edge));
+        let player = Player::new(id, name, color, color_index, connected);
+        self.players.push(player);
         self.reshape();
+        let player = self
+            .players
+            .iter()
+            .find(|p| p.id == id)
+            .expect("player just joined")
+            .clone();
+        self.balls
+            .push(spawn_ball(id, &self.polygon, player.edge, player.paddle_t));
         Ok(player)
     }
 
@@ -85,6 +102,35 @@ impl GameWorld {
         self.purge_stale();
         self.reassign_edges();
         self.reshape();
+    }
+
+    pub fn register_ws(&mut self, id: Uuid) -> Option<u64> {
+        if let Some(player) = self.players.iter_mut().find(|p| p.id == id) {
+            player.connected = true;
+            player.ws_token += 1;
+            self.disconnected.remove(&id);
+            return Some(player.ws_token);
+        }
+        None
+    }
+
+    pub fn unregister_ws(&mut self, id: Uuid, token: u64) -> bool {
+        let Some(player) = self.players.iter_mut().find(|p| p.id == id) else {
+            return false;
+        };
+        if player.ws_token != token {
+            return false;
+        }
+        player.connected = false;
+        self.disconnected.insert(id, Instant::now());
+        self.purge_stale();
+        self.reassign_edges();
+        self.reshape();
+        true
+    }
+
+    pub fn reconnect_ws(&mut self, id: Uuid) -> bool {
+        self.register_ws(id).is_some()
     }
 
     pub fn set_input(&mut self, id: Uuid, dir: i8) {
@@ -103,22 +149,28 @@ impl GameWorld {
             if let Some(scorer) = self.players.iter_mut().find(|p| p.id == *scorer_id) {
                 scorer.score += 1;
             }
+            if let Some(defender) = self.players.iter_mut().find(|p| p.id == *defender_id) {
+                defender.score -= 1;
+            }
             let scorer = self.players.iter().find(|p| p.id == *scorer_id).cloned();
             let defender = self.players.iter().find(|p| p.id == *defender_id).cloned();
             if let (Some(s), Some(d)) = (scorer, defender) {
                 self.activity.push(ActivityEvent {
+                    tick: self.tick,
                     scorer_name: s.name.clone(),
                     scorer_color: s.color.clone(),
                     defender_name: d.name.clone(),
+                    defender_color: d.color.clone(),
                     scorer_score: s.score,
+                    defender_score: d.score,
                 });
-                if self.activity.len() > 20 {
+                if self.activity.len() > ACTIVITY_LOG_MAX {
                     self.activity.remove(0);
                 }
             }
             if let Some(ball) = self.balls.iter_mut().find(|b| b.owner_id == *scorer_id) {
                 if let Some(owner) = self.players.iter().find(|p| p.id == *scorer_id) {
-                    let fresh = spawn_ball(*scorer_id, &self.polygon, owner.edge);
+                    let fresh = spawn_ball(*scorer_id, &self.polygon, owner.edge, owner.paddle_t);
                     ball.x = fresh.x;
                     ball.y = fresh.y;
                     ball.vx = fresh.vx;
@@ -187,5 +239,62 @@ impl JoinError {
         match self {
             JoinError::ArenaFull => "Arena is full (32 players max).",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fifth_player_does_not_panic() {
+        let mut world = GameWorld::new();
+        for _ in 0..5 {
+            world.join(None).expect("join should succeed");
+        }
+        assert_eq!(world.sides(), 5);
+        assert_eq!(world.connected_players().len(), 5);
+        for player in world.connected_players() {
+            assert!(player.edge < world.sides());
+        }
+        world.tick();
+    }
+
+    #[test]
+    fn goal_awards_scorer_and_penalizes_defender() {
+        let mut world = GameWorld::new();
+        let a = world.join(None).expect("join a");
+        let b = world.join(None).expect("join b");
+
+        if let Some(defender) = world.players.iter_mut().find(|p| p.id == b.id) {
+            defender.paddle_t = 0.1;
+        }
+
+        let b_edge = world.players.iter().find(|p| p.id == b.id).expect("b").edge;
+        let mid = world.polygon.point_on_edge(b_edge, 0.5);
+        let inward = world.polygon.edges[b_edge].inward;
+        let prev = mid.add(inward.scale(0.05));
+        let curr = mid.add(inward.scale(-0.15));
+
+        let ball = world
+            .balls
+            .iter_mut()
+            .find(|ball| ball.owner_id == a.id)
+            .expect("a's ball");
+        ball.x = prev.x;
+        ball.y = prev.y;
+        ball.vx = curr.x - prev.x;
+        ball.vy = curr.y - prev.y;
+
+        world.tick();
+
+        assert_eq!(
+            world.players.iter().find(|p| p.id == a.id).expect("a").score,
+            1
+        );
+        assert_eq!(
+            world.players.iter().find(|p| p.id == b.id).expect("b").score,
+            -1
+        );
     }
 }

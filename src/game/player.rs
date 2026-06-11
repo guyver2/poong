@@ -17,10 +17,11 @@ pub struct Player {
     pub color: String,
     pub color_index: usize,
     pub edge: usize,
-    pub score: u32,
+    pub score: i32,
     pub paddle_t: f64,
     pub input: i8,
     pub connected: bool,
+    pub ws_token: u64,
 }
 
 impl Player {
@@ -35,6 +36,7 @@ impl Player {
             paddle_t: 0.5,
             input: 0,
             connected: true,
+            ws_token: 1,
         }
     }
 }

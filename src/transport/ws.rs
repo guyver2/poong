@@ -1,3 +1,4 @@
+use crate::config::{BALL_RADIUS, PADDLE_HALF_FRAC, PADDLE_THICKNESS_FRAC};
 use crate::game::world::GameWorld;
 use axum::{
     extract::{
@@ -45,6 +46,21 @@ pub struct GameSnapshot {
     pub balls: Vec<BallSnapshot>,
     pub paddles: Vec<PaddleSnapshot>,
     pub vertices: Vec<[f64; 2]>,
+    pub paddle_half_frac: f64,
+    pub paddle_thickness_frac: f64,
+    pub ball_radius: f64,
+    pub score_log: Vec<ScoreLogEntry>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ScoreLogEntry {
+    pub tick: u64,
+    pub scorer_name: String,
+    pub scorer_color: String,
+    pub defender_name: String,
+    pub defender_color: String,
+    pub scorer_score: i32,
+    pub defender_score: i32,
 }
 
 #[derive(Serialize, Clone)]
@@ -53,7 +69,7 @@ pub struct PlayerSnapshot {
     pub name: String,
     pub color: String,
     pub edge: usize,
-    pub score: u32,
+    pub score: i32,
 }
 
 #[derive(Serialize, Clone)]
@@ -116,7 +132,35 @@ pub fn build_snapshot(world: &GameWorld, self_id: Uuid) -> Option<GameSnapshot> 
             .iter()
             .map(|v| [v.x, v.y])
             .collect(),
+        paddle_half_frac: PADDLE_HALF_FRAC,
+        paddle_thickness_frac: PADDLE_THICKNESS_FRAC,
+        ball_radius: BALL_RADIUS,
+        score_log: world
+            .activity
+            .iter()
+            .map(|e| ScoreLogEntry {
+                tick: e.tick,
+                scorer_name: e.scorer_name.clone(),
+                scorer_color: e.scorer_color.clone(),
+                defender_name: e.defender_name.clone(),
+                defender_color: e.defender_color.clone(),
+                scorer_score: e.scorer_score,
+                defender_score: e.defender_score,
+            })
+            .collect(),
     })
+}
+
+async fn send_snapshot(
+    sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    world: &GameWorld,
+    player_id: Uuid,
+) {
+    if let Some(snap) = build_snapshot(world, player_id) {
+        if let Ok(json) = serde_json::to_string(&snap) {
+            let _ = sender.send(Message::Text(json.into())).await;
+        }
+    }
 }
 
 pub async fn ws_handler(
@@ -131,55 +175,74 @@ async fn handle_socket(socket: WebSocket, st: AppState, player_id: Uuid) {
     let (mut sender, mut receiver) = socket.split();
     let mut tick_rx = st.tick_tx.subscribe();
 
-    if st.world.read().await.players.iter().all(|p| p.id != player_id) {
-        return;
-    }
-
-    let world = st.world.read().await;
-    if let Some(snap) = build_snapshot(&world, player_id) {
-        if let Ok(json) = serde_json::to_string(&snap) {
-            let _ = sender.send(Message::Text(json.into())).await;
+    let ws_token = {
+        let mut world = st.world.write().await;
+        match world.register_ws(player_id) {
+            Some(token) => token,
+            None => return,
         }
+    };
+    let _ = st.ui_tx.send(UiUpdate::Join);
+
+    {
+        let world = st.world.read().await;
+        send_snapshot(&mut sender, &world, player_id).await;
     }
 
     let world = st.world.clone();
     let ui_tx = st.ui_tx.clone();
-    let mut recv_task = tokio::spawn(async move {
-        while let Some(Ok(msg)) = receiver.next().await {
-            if let Message::Text(text) = msg {
-                if let Ok(input) = serde_json::from_str::<InputMsg>(&text) {
-                    if input.msg_type == "input" {
-                        world
-                            .write()
-                            .await
-                            .set_input(player_id, input.dir);
-                    }
-                }
-            } else if matches!(msg, Message::Close(_)) {
-                break;
-            }
-        }
-        world.write().await.leave(player_id);
-        let _ = ui_tx.send(UiUpdate::Join);
-    });
+    let mut disconnected = false;
 
     loop {
         tokio::select! {
-            msg = tick_rx.recv() => {
+            msg = receiver.next() => {
                 match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(input) = serde_json::from_str::<InputMsg>(&text) {
+                            if input.msg_type == "input" {
+                                world.write().await.set_input(player_id, input.dir);
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        let _ = sender.send(Message::Pong(payload)).await;
+                    }
+                    Some(Ok(Message::Pong(_))) | Some(Ok(Message::Binary(_))) => {}
+                    Some(Ok(Message::Close(_))) | None => {
+                        disconnected = true;
+                        break;
+                    }
+                    Some(Err(_)) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            tick = tick_rx.recv() => {
+                match tick {
                     Ok(snap) if snap.self_id == player_id => {
                         if let Ok(json) = serde_json::to_string(&snap) {
                             if sender.send(Message::Text(json.into())).await.is_err() {
+                                disconnected = true;
                                 break;
                             }
                         }
                     }
                     Ok(_) => {}
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let world = st.world.read().await;
+                        send_snapshot(&mut sender, &world, player_id).await;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            _ = &mut recv_task => break,
+        }
+    }
+
+    if disconnected {
+        let left = world.write().await.unregister_ws(player_id, ws_token);
+        if left {
+            let _ = ui_tx.send(UiUpdate::Join);
         }
     }
 }

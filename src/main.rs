@@ -65,10 +65,11 @@ async fn main() {
         .nest_service("/static", ServeDir::new("static"))
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
+    let addr = format!("0.0.0.0:{}", config::LISTEN_PORT);
+    let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("bind");
-    tracing::info!("poong listening on http://0.0.0.0:3000");
+    tracing::info!("p∞ng listening on http://0.0.0.0:{}", config::LISTEN_PORT);
     axum::serve(listener, app).await.expect("serve");
 }
 
@@ -78,11 +79,15 @@ async fn tick_broadcaster(world: Arc<RwLock<GameWorld>>, tick_tx: broadcast::Sen
     ));
     loop {
         interval.tick().await;
-        let w = world.read().await;
-        for player in w.connected_players() {
-            if let Some(snap) = build_snapshot(&w, player.id) {
-                let _ = tick_tx.send(snap);
-            }
+        let snapshots = {
+            let w = world.read().await;
+            w.connected_players()
+                .into_iter()
+                .filter_map(|p| build_snapshot(&w, p.id))
+                .collect::<Vec<_>>()
+        };
+        for snap in snapshots {
+            let _ = tick_tx.send(snap);
         }
     }
 }

@@ -28,18 +28,18 @@ pub fn scoreboard_html(players: &[&Player]) -> String {
 
 pub fn activity_html(events: &[ActivityEvent]) -> String {
     if events.is_empty() {
-        return "<div class=\"activity-empty\">Waiting for first goal…</div>".to_string();
+        return "<div class=\"activity-empty\">No goals yet</div>".to_string();
     }
     events
         .iter()
         .rev()
         .map(|e| {
             format!(
-                r#"<div class="activity-row"><span class="activity-dot" style="background:{color}"></span><span><strong>{scorer}</strong> scored on {defender} · {score} pts</span></div>"#,
-                color = e.scorer_color,
+                r#"<div class="activity-row log-row"><span class="log-player" style="color:{scorer_color}">{scorer}</span><span class="log-delta log-delta--plus">+1</span><span class="log-sep">/</span><span class="log-player" style="color:{defender_color}">{defender}</span><span class="log-delta log-delta--minus">−1</span></div>"#,
+                scorer_color = e.scorer_color,
+                defender_color = e.defender_color,
                 scorer = html_escape(&e.scorer_name),
                 defender = html_escape(&e.defender_name),
-                score = e.scorer_score,
             )
         })
         .collect()
@@ -49,7 +49,7 @@ pub fn player_count_html(connected: usize) -> String {
     format!("{connected}/32")
 }
 
-pub fn announcement_html(scorer_name: &str, scorer_color: &str, score: u32) -> String {
+pub fn announcement_html(scorer_name: &str, scorer_color: &str, score: i32) -> String {
     format!(
         r#"<div class="announcement-toast" style="--actor-color:{color}"><strong>{name}</strong> reached {score} points!</div>"#,
         color = scorer_color,

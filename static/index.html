@@ -3,49 +3,44 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>∞ng — Polygon Pong</title>
+  <title>p∞ng — Polygon Pong</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script type="module" src="https://cdn.jsdelivr.net/npm/datastar@1.0.0/dist/datastar.js"></script>
 </head>
 <body>
   <div class="shell">
     <header class="chrome">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">∞ng</span>
+        <span class="brand-name">p∞ng</span>
       </div>
       <div class="chrome-meta">
         <span class="micro-label">Players</span>
         <span id="player-count" class="live-value">0/32</span>
       </div>
+      <span class="inline-error" id="join-error" hidden></span>
       <div class="identity-chip" id="identity-chip">
+        <span class="connection-dot" id="connection-dot" title="Connecting"></span>
         <span class="identity-dot" id="identity-dot"></span>
         <span id="player-name">Connecting…</span>
       </div>
     </header>
 
-    <div class="action-preview">
-      <span class="preview-hint">← → move paddle</span>
-      <span class="connection-dot" id="connection-dot" title="Connecting"></span>
-      <span class="inline-error" id="join-error" hidden></span>
-    </div>
-
     <main class="main-grid">
       <section class="canvas-wrap">
-        <canvas id="game-canvas" width="800" height="600" aria-label="Polygon pong arena"></canvas>
+        <canvas id="game-canvas" width="800" height="600" aria-label="p∞ng polygon arena"></canvas>
       </section>
 
       <aside class="context-panel" id="context-panel">
-        <section class="panel-section">
-          <h2 class="micro-label">Scoreboard</h2>
+        <section class="panel-section panel-section--leaderboard">
+          <h2 class="micro-label">Leaderboard</h2>
           <div id="scoreboard" class="scoreboard">
             <div class="score-empty">No players yet</div>
           </div>
         </section>
-        <section class="panel-section">
-          <h2 class="micro-label">Activity</h2>
+        <section class="panel-section panel-section--log">
+          <h2 class="micro-label">Score log</h2>
           <div id="activity-feed" class="activity-feed">
-            <div class="activity-empty">Waiting for first goal…</div>
+            <div class="activity-empty">No goals yet</div>
           </div>
         </section>
       </aside>
