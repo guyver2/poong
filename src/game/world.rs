@@ -148,6 +148,9 @@ impl GameWorld {
         let active = self.active_edges();
         let result = tick_balls(&mut self.balls, &self.players, &self.polygon, active);
 
+        let connected = self.players.iter().filter(|p| p.connected).count();
+        let mut vanish_ids: Vec<Uuid> = Vec::new();
+
         for goal in &result.goals {
             if let Some(scorer) = self.players.iter_mut().find(|p| p.id == goal.scorer_id) {
                 scorer.score += 1;
@@ -171,7 +174,14 @@ impl GameWorld {
                     self.activity.remove(0);
                 }
             }
-            if let Some(ball) = self.balls.get_mut(goal.ball_index) {
+            // Use the scored ball to regulate the total: when there are already
+            // more balls than connected players, let it vanish instead of resetting.
+            let effective = self.balls.len() - vanish_ids.len();
+            if effective > connected {
+                if let Some(ball) = self.balls.get(goal.ball_index) {
+                    vanish_ids.push(ball.id);
+                }
+            } else if let Some(ball) = self.balls.get_mut(goal.ball_index) {
                 if let Some(scorer) = self.players.iter().find(|p| p.id == goal.scorer_id) {
                     let ball_id = ball.id;
                     let fresh =
@@ -180,6 +190,10 @@ impl GameWorld {
                     ball.id = ball_id;
                 }
             }
+        }
+
+        if !vanish_ids.is_empty() {
+            self.balls.retain(|b| !vanish_ids.contains(&b.id));
         }
 
         self.purge_stale();
