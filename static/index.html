@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>p∞ng — Polygon Pong</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -28,6 +28,10 @@
     <main class="main-grid">
       <section class="canvas-wrap">
         <canvas id="game-canvas" width="800" height="600" aria-label="p∞ng polygon arena"></canvas>
+        <div class="touch-hints" aria-hidden="true">
+          <div class="touch-zone touch-zone--left" id="touch-zone-left"><span class="touch-arrow">‹</span></div>
+          <div class="touch-zone touch-zone--right" id="touch-zone-right"><span class="touch-arrow">›</span></div>
+        </div>
       </section>
 
       <aside class="context-panel" id="context-panel">

@@ -20,13 +20,23 @@
   let ws = null;
   let lastState = null;
   let prevState = null;
+  let stateRecvTime = performance.now();
+  let predictedSelfT = null;
   let lastFrameTime = performance.now();
   let inputInterval = null;
   let stateTimeout = null;
   let reconnectTimer = null;
   let connecting = false;
   const keys = { left: false, right: false };
+  const touch = { left: false, right: false };
+  const mobileQuery = window.matchMedia('(max-width: 700px)');
   const MAX_PLAYERS = 32;
+  // Mirror of server-side config (src/config.rs) used for client-side prediction.
+  const TICK_MS = 16;
+  const NETWORK_EVERY = 2;
+  const NET_INTERVAL_MS = TICK_MS * NETWORK_EVERY;
+  const PADDLE_SPEED = 0.013;
+  const PADDLE_HALF_FRAC = 0.125;
 
   canvas.setAttribute('tabindex', '0');
 
@@ -199,9 +209,12 @@
     if (inwardScreenY > 0) rot += Math.PI;
 
     const bounds = polygonLocalBounds(verts, rot);
+    // On mobile, reserve the lower part of the screen for thumbs so the arena
+    // (and the player's paddle) sits higher up and stays visible above them.
+    const isMobile = mobileQuery.matches;
     const marginSide = 0.04;
-    const marginTop = 0.06;
-    const marginBottom = 0.08;
+    const marginTop = isMobile ? 0.04 : 0.06;
+    const marginBottom = isMobile ? 0.42 : 0.08;
     const availW = w * (1 - 2 * marginSide);
     const availH = h * (1 - marginTop - marginBottom);
     const scale = Math.min(availW / bounds.width, availH / bounds.height);
@@ -219,7 +232,9 @@
   }
 
   function currentDir() {
-    const raw = keys.left && !keys.right ? -1 : keys.right && !keys.left ? 1 : 0;
+    const left = keys.left || touch.left;
+    const right = keys.right || touch.right;
+    const raw = left && !right ? -1 : right && !left ? 1 : 0;
     if (!raw || !lastState) return raw;
     const cam = buildCamera(lastState, selfEdge, canvas.width, canvas.height);
     return raw * cam.inputFlip;
@@ -283,6 +298,60 @@
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
+  // Touch / pointer controls: hold the left or right half of the arena to steer.
+  const activePointers = new Map();
+
+  function sideForClientX(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    return clientX < rect.left + rect.width / 2 ? 'left' : 'right';
+  }
+
+  function refreshTouchState() {
+    let left = false;
+    let right = false;
+    for (const side of activePointers.values()) {
+      if (side === 'left') left = true;
+      else right = true;
+    }
+    touch.left = left;
+    touch.right = right;
+    updateInput();
+  }
+
+  function onPointerDown(e) {
+    if (!mobileQuery.matches) return;
+    e.preventDefault();
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    activePointers.set(e.pointerId, sideForClientX(e.clientX));
+    refreshTouchState();
+  }
+
+  function onPointerMove(e) {
+    if (!activePointers.has(e.pointerId)) return;
+    const side = sideForClientX(e.clientX);
+    if (activePointers.get(e.pointerId) !== side) {
+      activePointers.set(e.pointerId, side);
+      refreshTouchState();
+    }
+  }
+
+  function onPointerUp(e) {
+    if (activePointers.delete(e.pointerId)) refreshTouchState();
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+
+  mobileQuery.addEventListener('change', () => {
+    activePointers.clear();
+    refreshTouchState();
+    resizeCanvas();
+  });
+
   function closeWs() {
     if (ws) {
       ws.onclose = null;
@@ -317,6 +386,7 @@
       try {
         prevState = lastState;
         lastState = JSON.parse(ev.data);
+        stateRecvTime = performance.now();
         if (lastState.self_edge !== undefined) selfEdge = lastState.self_edge;
         updateSidePanel(lastState);
         clearError();
@@ -356,8 +426,13 @@
   function draw() {
     requestAnimationFrame(draw);
     const now = performance.now();
-    const alpha = Math.min(1, (now - lastFrameTime) / (1000 / 30));
+    // Frame delta drives local paddle prediction; cap it so a backgrounded tab
+    // (large gap) doesn't fling the paddle on resume.
+    const frameDtMs = Math.min(50, now - lastFrameTime);
     lastFrameTime = now;
+    // Time-based factor for interpolating remote entities between the two most
+    // recent snapshots (snapshots arrive every NET_INTERVAL_MS).
+    const alpha = Math.min(1, Math.max(0, (now - stateRecvTime) / NET_INTERVAL_MS));
 
     const w = canvas.width;
     const h = canvas.height;
@@ -391,19 +466,48 @@
     ctx.fillStyle = 'rgba(15, 17, 23, 0.5)';
     ctx.fill();
 
+    // Client-side prediction for the local paddle: advance it locally by the
+    // input we're sending so it responds instantly, then gently reconcile to the
+    // authoritative server position to correct any drift.
+    const halfFrac = lastState.paddle_half_frac ?? PADDLE_HALF_FRAC;
+    const minT = halfFrac;
+    const maxT = 1 - halfFrac;
+    const selfPad = (lastState.paddles || []).find((p) => sameId(p.player_id, playerId));
+    const selfPlayer = (lastState.players || []).find((p) => sameId(p.id, playerId));
+    if (selfPad && selfPlayer) {
+      const se0 = verts[selfPlayer.edge];
+      const se1 = verts[(selfPlayer.edge + 1) % sides];
+      const sLen = Math.hypot(se1[0] - se0[0], se1[1] - se0[1]) || 1;
+      const serverT = selfPad.t;
+      if (predictedSelfT === null || Math.abs(predictedSelfT - serverT) > 0.34) {
+        predictedSelfT = serverT;
+      } else {
+        const stepPerMs = PADDLE_SPEED / sLen / TICK_MS;
+        predictedSelfT += currentDir() * stepPerMs * frameDtMs;
+        predictedSelfT += (serverT - predictedSelfT) * 0.15;
+      }
+      predictedSelfT = Math.min(maxT, Math.max(minT, predictedSelfT));
+    }
+
     for (const pad of lastState.paddles || []) {
       const player = (lastState.players || []).find((p) => sameId(p.id, pad.player_id));
       if (!player) continue;
       const e0 = verts[player.edge];
       const e1 = verts[(player.edge + 1) % sides];
-      const px = e0[0] + (e1[0] - e0[0]) * pad.t;
-      const py = e0[1] + (e1[1] - e0[1]) * pad.t;
+      let t = pad.t;
+      if (sameId(pad.player_id, playerId) && predictedSelfT !== null) {
+        t = predictedSelfT;
+      } else if (prevState && prevState.tick !== lastState.tick) {
+        const pp = (prevState.paddles || []).find((p) => sameId(p.player_id, pad.player_id));
+        if (pp) t = lerp(pp.t, pad.t, alpha);
+      }
+      const px = e0[0] + (e1[0] - e0[0]) * t;
+      const py = e0[1] + (e1[1] - e0[1]) * t;
       const dx = e1[0] - e0[0];
       const dy = e1[1] - e0[1];
       const len = Math.hypot(dx, dy) || 1;
       const nx = -dy / len;
       const ny = dx / len;
-      const halfFrac = lastState.paddle_half_frac ?? 0.125;
       const hw = len * halfFrac;
       const thick = len * (lastState.paddle_thickness_frac ?? 0.03);
       ctx.fillStyle = player.color;
