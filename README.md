@@ -2,6 +2,8 @@
 
 Multiplayer polygon Pong — one always-on arena where players sit on the edges of a regular N-gon (minimum 4 sides, up to 32 players). Each player has their own ball and scores by shooting it into another player's goal. Every client sees the arena from their own perspective with their paddle at the bottom.
 
+![p∞ng screenshot](poong.jpg)
+
 ## Stack
 
 - **Rust + Axum** — game simulation, HTTP, WebSocket, SSE
