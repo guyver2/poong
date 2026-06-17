@@ -47,14 +47,20 @@ async fn main() {
     let world = Arc::new(RwLock::new(GameWorld::new()));
     let (ui_tx, _) = broadcast::channel(256);
     let (tick_tx, _) = broadcast::channel(256);
+    let (kick_tx, _) = broadcast::channel(256);
 
     let state = AppState {
         world: world.clone(),
         ui_tx: ui_tx.clone(),
         tick_tx: tick_tx.clone(),
+        kick_tx: kick_tx.clone(),
     };
 
-    tokio::spawn(game::run_game_loop(world.clone(), ui_tx.clone()));
+    tokio::spawn(game::run_game_loop(
+        world.clone(),
+        ui_tx.clone(),
+        kick_tx.clone(),
+    ));
     tokio::spawn(tick_broadcaster(world.clone(), tick_tx));
 
     let app = Router::new()

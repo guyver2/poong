@@ -26,6 +26,7 @@ pub struct GameWorld {
     pub tick: u64,
     pub activity: Vec<ActivityEvent>,
     disconnected: HashMap<Uuid, Instant>,
+    last_input: HashMap<Uuid, Instant>,
     next_color_index: usize,
 }
 
@@ -38,6 +39,7 @@ impl GameWorld {
             tick: 0,
             activity: Vec::new(),
             disconnected: HashMap::new(),
+            last_input: HashMap::new(),
             next_color_index: 0,
         }
     }
@@ -61,6 +63,7 @@ impl GameWorld {
                         if let Some(player) = self.players.iter_mut().find(|p| p.id == id) {
                             player.connected = true;
                         }
+                        self.last_input.insert(id, Instant::now());
                         self.reshape();
                         if let Some(player) = self.players.iter().find(|p| p.id == id) {
                             return Ok(player.clone());
@@ -82,6 +85,7 @@ impl GameWorld {
         let name = random_name();
         let player = Player::new(id, name, color, color_index, connected);
         self.players.push(player);
+        self.last_input.insert(id, Instant::now());
         self.reshape();
         let player = self
             .players
@@ -109,6 +113,7 @@ impl GameWorld {
             player.connected = true;
             player.ws_token += 1;
             self.disconnected.remove(&id);
+            self.last_input.insert(id, Instant::now());
             return Some(player.ws_token);
         }
         None
@@ -136,6 +141,9 @@ impl GameWorld {
     pub fn set_input(&mut self, id: Uuid, dir: i8) {
         if let Some(player) = self.players.iter_mut().find(|p| p.id == id && p.connected) {
             player.input = dir.clamp(-1, 1);
+            if dir != 0 {
+                self.last_input.insert(id, Instant::now());
+            }
         }
     }
 
@@ -210,9 +218,36 @@ impl GameWorld {
             .collect();
         for id in stale {
             self.disconnected.remove(&id);
+            self.last_input.remove(&id);
             self.players.retain(|p| p.id != id);
             self.balls.retain(|b| b.owner_id != id);
         }
+    }
+
+    pub fn take_idle_players(&mut self, timeout: Duration) -> Vec<Uuid> {
+        let idle: Vec<Uuid> = self
+            .players
+            .iter()
+            .filter(|p| p.connected)
+            .filter(|p| {
+                self.last_input
+                    .get(&p.id)
+                    .map(|t| t.elapsed() >= timeout)
+                    .unwrap_or(true)
+            })
+            .map(|p| p.id)
+            .collect();
+        for id in &idle {
+            self.players.retain(|p| p.id != *id);
+            self.balls.retain(|b| b.owner_id != *id);
+            self.last_input.remove(id);
+            self.disconnected.remove(id);
+        }
+        if !idle.is_empty() {
+            self.reassign_edges();
+            self.reshape();
+        }
+        idle
     }
 
     fn reassign_edges(&mut self) {

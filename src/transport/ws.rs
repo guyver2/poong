@@ -20,6 +20,7 @@ pub struct AppState {
     pub world: Arc<RwLock<GameWorld>>,
     pub ui_tx: broadcast::Sender<UiUpdate>,
     pub tick_tx: broadcast::Sender<GameSnapshot>,
+    pub kick_tx: broadcast::Sender<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +177,7 @@ pub async fn ws_handler(
 async fn handle_socket(socket: WebSocket, st: AppState, player_id: Uuid) {
     let (mut sender, mut receiver) = socket.split();
     let mut tick_rx = st.tick_tx.subscribe();
+    let mut kick_rx = st.kick_tx.subscribe();
 
     let ws_token = {
         let mut world = st.world.write().await;
@@ -194,6 +196,7 @@ async fn handle_socket(socket: WebSocket, st: AppState, player_id: Uuid) {
     let world = st.world.clone();
     let ui_tx = st.ui_tx.clone();
     let mut disconnected = false;
+    let mut kicked = false;
 
     loop {
         tokio::select! {
@@ -238,10 +241,24 @@ async fn handle_socket(socket: WebSocket, st: AppState, player_id: Uuid) {
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
+            kick = kick_rx.recv() => {
+                match kick {
+                    Ok(id) if id == player_id => {
+                        let _ = sender.send(Message::Text(
+                            "{\"type\":\"kicked\",\"reason\":\"idle\"}".to_string().into(),
+                        )).await;
+                        kicked = true;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
         }
     }
 
-    if disconnected {
+    if disconnected && !kicked {
         let left = world.write().await.unregister_ws(player_id, ws_token);
         if left {
             let _ = ui_tx.send(UiUpdate::Join);

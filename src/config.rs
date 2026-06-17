@@ -11,5 +11,6 @@ pub const PADDLE_SPEED: f64 = 0.013;
 pub const TICK_MS: u64 = 16;
 pub const NETWORK_EVERY: u64 = 2;
 pub const RECONNECT_TTL_SECS: u64 = 30;
+pub const IDLE_TIMEOUT_SECS: u64 = 60;
 pub const ACTIVITY_LOG_MAX: usize = 200;
 pub const LISTEN_PORT: u16 = 8197;
